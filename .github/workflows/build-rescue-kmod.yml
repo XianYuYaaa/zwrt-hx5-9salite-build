@@ -1,0 +1,74 @@
+name: Build HX5 SPI-NAND Wakeup Module (2-min fast build)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-kmod:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install ARM64 cross-compiler
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y gcc-aarch64-linux-gnu bc flex bison libssl-dev libelf-dev kmod xz-utils curl
+
+      - name: Fetch exact ZWRT 4c7ede7 kernel configs
+        run: |
+          mkdir -p zwrt-cfg && cd zwrt-cfg
+          git init -q
+          git remote add origin https://github.com/fxfall/ZWRT.git
+          git fetch --depth=1 origin 4c7ede70ee961d6922a77512deb83d6d262c13a4
+          git checkout -q FETCH_HEAD -- target/linux/generic/config-7.3 target/linux/zte/zx279133/config-7.3
+
+      - name: Download Linux 7.3.7 kernel source
+        run: |
+          curl -fSL -o linux-7.3.7.tar.xz https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.7.tar.xz || \
+          curl -fSL -o linux-7.3.7.tar.xz https://www.kernel.org/pub/linux/kernel/v7.x/linux-7.3.7.tar.xz
+          tar -xf linux-7.3.7.tar.xz
+
+      - name: Prepare kernel headers & exact vermagic
+        working-directory: linux-7.3.7
+        run: |
+          cat ../zwrt-cfg/target/linux/generic/config-7.3 \
+              ../zwrt-cfg/target/linux/zte/zx279133/config-7.3 > .config
+          cat << 'EOF' >> .config
+          CONFIG_MODULES=y
+          CONFIG_MODULE_UNLOAD=y
+          CONFIG_SMP=y
+          CONFIG_PREEMPT=y
+          # CONFIG_MODVERSIONS is not set
+          # CONFIG_LOCALVERSION_AUTO is not set
+          CONFIG_LOCALVERSION=""
+          EOF
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- modules_prepare -j$(nproc)
+
+      - name: Build hx5_spifc_wake.ko
+        run: |
+          make -C linux-7.3.7 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            M="$PWD/rescue-kmod" KBUILD_MODPOST_WARN=1 modules
+          modinfo rescue-kmod/hx5_spifc_wake.ko
+          VERMAGIC=$(modinfo -F vermagic rescue-kmod/hx5_spifc_wake.ko | xargs)
+          echo "Built vermagic: [$VERMAGIC]"
+          if [ "$VERMAGIC" != "7.3.7 SMP preempt mod_unload aarch64" ]; then
+            echo "ERROR: vermagic mismatch!"
+            exit 1
+          fi
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: rescue-kmod-7.3.7
+          name: "HX5 SPI-NAND Wakeup Module (7.3.7)"
+          body: |
+            - Target kernel: `7.3.7 SMP preempt mod_unload aarch64` (Dec 7 transition firmware)
+            - File: `hx5_spifc_wake.ko`
+          files: rescue-kmod/hx5_spifc_wake.ko
