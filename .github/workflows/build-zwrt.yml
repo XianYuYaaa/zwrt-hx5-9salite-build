@@ -56,7 +56,7 @@ jobs:
         run: |
           git clone --depth=1 -b next https://github.com/fxfall/ZWRT.git zwrt
           SHA=$(git -C zwrt rev-parse --short HEAD)
-          DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')
+          DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d-%H%M')
           echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
           echo "tag=zwrt-${DATE}-${SHA}" >> "$GITHUB_OUTPUT"
 
@@ -72,11 +72,10 @@ jobs:
             zwrt-ccache-${{ hashFiles('configs/**') }}-
             zwrt-ccache-
 
-      - name: Enable classic CONFIG_KEXEC for DTB replacement
+      - name: Add custom feeds (Nikki)
         working-directory: zwrt
         run: |
-          grep -q '^CONFIG_KEXEC=y' target/linux/zte/zx279133/config-7.3 || \
-            echo 'CONFIG_KEXEC=y' >> target/linux/zte/zx279133/config-7.3
+          echo "src-git nikki https://github.com/nikkinikki-org/OpenWrt-nikki.git;main" >> feeds.conf.default
 
       - name: Update & install feeds
         working-directory: zwrt
@@ -120,31 +119,15 @@ jobs:
             CCACHE_DIR="$PWD/.ccache" ccache -s || true
           fi
 
-      - name: Collect artifacts & kexec rescue kit
+      - name: Collect artifacts
         env:
           ALL_KMODS: ${{ inputs.all_kmods || false }}
         run: |
-          mkdir -p release kexec-kit
+          mkdir -p release
           find zwrt/bin/targets/zte/zx279133 -maxdepth 1 -type f -exec cp -v {} release/ \;
           if [ "${ALL_KMODS}" = "true" ] && [ -d zwrt/bin/targets/zte/zx279133/packages ]; then
             tar -C zwrt/bin/targets/zte/zx279133 -cf - packages | zstd -T0 -9 -o release/zwrt-kmods-packages.tar.zst
           fi
-
-          # 提取免拆 kexec 救机三件套并打包
-          KEXEC_BIN=$(find zwrt/build_dir/target-* -path "*/ipkg-*/kexec/usr/sbin/kexec" -type f | head -n1)
-          [ -z "$KEXEC_BIN" ] && KEXEC_BIN=$(find zwrt/build_dir/target-* -name "kexec" -type f -executable | head -n1)
-          IMG_INITRAMFS=$(find zwrt/build_dir/target-* -name "Image-initramfs" -type f | head -n1)
-          NEW_DTB=$(find zwrt/build_dir/target-* -name "zx279133-cmdc-hx5-9salite.dtb" -type f | head -n1)
-
-          echo "KEXEC_BIN=$KEXEC_BIN"
-          echo "IMG_INITRAMFS=$IMG_INITRAMFS"
-          echo "NEW_DTB=$NEW_DTB"
-
-          [ -n "$KEXEC_BIN" ] && cp -v "$KEXEC_BIN" kexec-kit/kexec
-          [ -n "$IMG_INITRAMFS" ] && cp -v "$IMG_INITRAMFS" kexec-kit/Image-initramfs
-          [ -n "$NEW_DTB" ] && cp -v "$NEW_DTB" kexec-kit/zx279133-cmdc-hx5-9salite.dtb
-          zip -j release/hx5-kexec-rescue-kit.zip kexec-kit/* || true
-
           ls -lh release/
 
       - name: Publish GitHub Release
@@ -155,5 +138,5 @@ jobs:
           body: |
             - Source: `fxfall/ZWRT@next` (`${{ steps.zwrt.outputs.sha }}`)
             - Config: `${{ inputs.config_file || 'configs/my.config' }}`
-            - Rescue kit: `hx5-kexec-rescue-kit.zip` (`kexec` + `Image-initramfs` + `zx279133-cmdc-hx5-9salite.dtb`)
+            - Included: `luci-app-nikki` (Mihomo), `luci-app-fwupdate`, `luci-app-zte-sqm`, `zram-swap`
           files: release/*
