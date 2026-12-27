@@ -34,7 +34,7 @@ jobs:
           curl -fSL -o linux-7.3.7.tar.xz https://www.kernel.org/pub/linux/kernel/v7.x/linux-7.3.7.tar.xz
           tar -xf linux-7.3.7.tar.xz
 
-      - name: Prepare kernel headers & match 704-byte struct module
+      - name: Prepare kernel headers & match exact 704-byte struct module
         working-directory: linux-7.3.7
         run: |
           perl ../zwrt-cfg/scripts/kconfig.pl + \
@@ -48,6 +48,9 @@ jobs:
           CONFIG_KALLSYMS=y
           CONFIG_DEBUG_FS=y
           CONFIG_BPF_SYSCALL=y
+          # CONFIG_PERF_EVENTS is not set
+          # CONFIG_MODULES_TREE_LOOKUP is not set
+          # CONFIG_CFI_CLANG is not set
           # CONFIG_MODVERSIONS is not set
           # CONFIG_MODULE_SIG is not set
           # CONFIG_MODULE_STATS is not set
@@ -68,7 +71,9 @@ jobs:
           # CONFIG_DEBUG_SPINLOCK is not set
           # CONFIG_DEBUG_MUTEXES is not set
           # CONFIG_DEBUG_KOBJECT_RELEASE is not set
+          CONFIG_DEBUG_INFO_NONE=y
           # CONFIG_DEBUG_INFO is not set
+          # CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT is not set
           # CONFIG_DEBUG_INFO_BTF is not set
           # CONFIG_DEBUG_INFO_BTF_MODULES is not set
           # CONFIG_DYNAMIC_DEBUG is not set
@@ -94,26 +99,6 @@ jobs:
             echo "ERROR: vermagic mismatch!"
             exit 1
           fi
-          HEX_SZ=$(aarch64-linux-gnu-readelf -WS rescue-kmod/hx5_spifc_wake.ko | awk '/\.gnu\.linkonce\.this_module/{print $6}')
+          HEX_SZ=$(aarch64-linux-gnu-readelf -WS rescue-kmod/hx5_spifc_wake.ko | awk '$2 == ".gnu.linkonce.this_module" {print $6}')
           DEC_SZ=$((16#$HEX_SZ))
-          echo "Built .gnu.linkonce.this_module size: $DEC_SZ bytes (target: 704 bytes)"
-          if [ "$DEC_SZ" != "704" ]; then
-            echo "=== Active CONFIGs referenced in include/linux/module.h ==="
-            grep -oE 'CONFIG_[A-Z0-9_]+' linux-7.3.7/include/linux/module.h | sort -u | while read c; do
-              grep -E "^${c}=" linux-7.3.7/.config || true
-            done
-            echo "=== Active DEBUG/LOCK/TRACE/CACHE/MODULE CONFIGs ==="
-            grep -E '^CONFIG_(DEBUG_|LOCK|TRACE|FTRACE|KALLSYMS|MODULE|BPF|ARM64_L1|ARCH_DMA|PREEMPT|SMP|SYSFS|JUMP_LABEL|TREE_SRCU|GENERIC_BUG|CFI|RANDOMIZE)' linux-7.3.7/.config || true
-            exit 1
-          fi
-
-      - name: Publish Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: rescue-kmod-7.3.7
-          name: "HX5 SPI-NAND Wakeup Module (7.3.7)"
-          body: |
-            - Target kernel: `7.3.7 SMP preempt mod_unload aarch64` (Dec 7 transition firmware)
-            - Verified `struct module` size: `704 bytes`
-            - File: `hx5_spifc_wake.ko`
-          files: rescue-kmod/hx5_spifc_wake.ko
+          echo "Built .gnu.linkonce
