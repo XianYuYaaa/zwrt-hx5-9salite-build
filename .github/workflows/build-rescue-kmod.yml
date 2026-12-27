@@ -18,15 +18,15 @@ jobs:
       - name: Install ARM64 cross-compiler
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y gcc-aarch64-linux-gnu bc flex bison libssl-dev libelf-dev kmod xz-utils curl
+          sudo apt-get install -y gcc-aarch64-linux-gnu bc flex bison libssl-dev libelf-dev kmod xz-utils curl binutils-aarch64-linux-gnu
 
-      - name: Fetch exact ZWRT 4c7ede7 kernel configs
+      - name: Fetch exact ZWRT 4c7ede7 kernel configs & kconfig.pl
         run: |
           mkdir -p zwrt-cfg && cd zwrt-cfg
           git init -q
           git remote add origin https://github.com/fxfall/ZWRT.git
           git fetch --depth=1 origin 4c7ede70ee961d6922a77512deb83d6d262c13a4
-          git checkout -q FETCH_HEAD -- target/linux/generic/config-7.3 target/linux/zte/zx279133/config-7.3
+          git checkout -q FETCH_HEAD -- scripts/kconfig.pl target/linux/generic/config-7.3 target/linux/zte/zx279133/config-7.3
 
       - name: Download Linux 7.3.7 kernel source
         run: |
@@ -34,24 +34,56 @@ jobs:
           curl -fSL -o linux-7.3.7.tar.xz https://www.kernel.org/pub/linux/kernel/v7.x/linux-7.3.7.tar.xz
           tar -xf linux-7.3.7.tar.xz
 
-      - name: Prepare kernel headers & exact vermagic
+      - name: Prepare kernel headers & match 704-byte struct module
         working-directory: linux-7.3.7
         run: |
-          cat ../zwrt-cfg/target/linux/generic/config-7.3 \
-              ../zwrt-cfg/target/linux/zte/zx279133/config-7.3 > .config
+          perl ../zwrt-cfg/scripts/kconfig.pl + \
+            ../zwrt-cfg/target/linux/generic/config-7.3 \
+            ../zwrt-cfg/target/linux/zte/zx279133/config-7.3 > .config
           cat << 'EOF' >> .config
           CONFIG_MODULES=y
           CONFIG_MODULE_UNLOAD=y
           CONFIG_SMP=y
           CONFIG_PREEMPT=y
+          CONFIG_KALLSYMS=y
+          CONFIG_DEBUG_FS=y
+          CONFIG_BPF_SYSCALL=y
           # CONFIG_MODVERSIONS is not set
+          # CONFIG_MODULE_SIG is not set
+          # CONFIG_MODULE_STATS is not set
+          # CONFIG_MODULE_UNLOAD_TAINT_TRACKING is not set
           # CONFIG_LOCALVERSION_AUTO is not set
           CONFIG_LOCALVERSION=""
+          # CONFIG_TRACING is not set
+          # CONFIG_FTRACE is not set
+          # CONFIG_FUNCTION_TRACER is not set
+          # CONFIG_EVENT_TRACING is not set
+          # CONFIG_TRACEPOINTS is not set
+          # CONFIG_BPF_EVENTS is not set
+          # CONFIG_KPROBES is not set
+          # CONFIG_LIVEPATCH is not set
+          # CONFIG_LOCKDEP is not set
+          # CONFIG_PROVE_LOCKING is not set
+          # CONFIG_DEBUG_LOCK_ALLOC is not set
+          # CONFIG_DEBUG_SPINLOCK is not set
+          # CONFIG_DEBUG_MUTEXES is not set
+          # CONFIG_DEBUG_KOBJECT_RELEASE is not set
+          # CONFIG_DEBUG_INFO is not set
+          # CONFIG_DEBUG_INFO_BTF is not set
+          # CONFIG_DEBUG_INFO_BTF_MODULES is not set
+          # CONFIG_DYNAMIC_DEBUG is not set
+          # CONFIG_DYNAMIC_DEBUG_CORE is not set
+          # CONFIG_CONSTRUCTORS is not set
+          # CONFIG_GCOV_KERNEL is not set
+          # CONFIG_KASAN is not set
+          # CONFIG_KCSAN is not set
+          # CONFIG_UBSAN is not set
+          # CONFIG_MEM_ALLOC_PROFILING is not set
           EOF
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- modules_prepare -j$(nproc)
 
-      - name: Build hx5_spifc_wake.ko
+      - name: Build hx5_spifc_wake.ko & verify exact 704-byte size
         run: |
           make -C linux-7.3.7 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
             M="$PWD/rescue-kmod" KBUILD_MODPOST_WARN=1 modules
@@ -62,6 +94,18 @@ jobs:
             echo "ERROR: vermagic mismatch!"
             exit 1
           fi
+          HEX_SZ=$(aarch64-linux-gnu-readelf -WS rescue-kmod/hx5_spifc_wake.ko | awk '/\.gnu\.linkonce\.this_module/{print $6}')
+          DEC_SZ=$((16#$HEX_SZ))
+          echo "Built .gnu.linkonce.this_module size: $DEC_SZ bytes (target: 704 bytes)"
+          if [ "$DEC_SZ" != "704" ]; then
+            echo "=== Active CONFIGs referenced in include/linux/module.h ==="
+            grep -oE 'CONFIG_[A-Z0-9_]+' linux-7.3.7/include/linux/module.h | sort -u | while read c; do
+              grep -E "^${c}=" linux-7.3.7/.config || true
+            done
+            echo "=== Active DEBUG/LOCK/TRACE/CACHE/MODULE CONFIGs ==="
+            grep -E '^CONFIG_(DEBUG_|LOCK|TRACE|FTRACE|KALLSYMS|MODULE|BPF|ARM64_L1|ARCH_DMA|PREEMPT|SMP|SYSFS|JUMP_LABEL|TREE_SRCU|GENERIC_BUG|CFI|RANDOMIZE)' linux-7.3.7/.config || true
+            exit 1
+          fi
 
       - name: Publish Release
         uses: softprops/action-gh-release@v2
@@ -70,5 +114,6 @@ jobs:
           name: "HX5 SPI-NAND Wakeup Module (7.3.7)"
           body: |
             - Target kernel: `7.3.7 SMP preempt mod_unload aarch64` (Dec 7 transition firmware)
+            - Verified `struct module` size: `704 bytes`
             - File: `hx5_spifc_wake.ko`
           files: rescue-kmod/hx5_spifc_wake.ko
