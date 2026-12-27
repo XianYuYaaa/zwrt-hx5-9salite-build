@@ -7,29 +7,22 @@ permissions:
   contents: write
 
 jobs:
-  build-kmod:
+  pack-zxboot:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Install ARM64 cross-compiler
-        run: |
-          sudo apt-get update -y
-          sudo apt-get install -y gcc-aarch64-linux-gnu bc flex bison libssl-dev libelf-dev kmod xz-utils curl python3
-
-      - name: Build & verify hx5_spifc_wake.ko
-        run: bash rescue-kmod/build.sh
+      - name: Pack Dec-27 initramfs with official zxboot header
+        run: bash rescue-kmod/pack-zxboot.sh
 
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: rescue-kmod-7.3.7
-          name: "HX5 SPI-NAND Wakeup Module (7.3.7)"
+          name: "HX5 SPI-NAND Wakeup & Transition Kit"
           body: |
-            - Target kernel: `7.3.7 SMP preempt mod_unload aarch64` (Dec 7 transition firmware)
-            - Verified `struct module` size: `704 bytes`
-            - File: `hx5_spifc_wake.ko`
-          files: rescue-kmod/hx5_spifc_wake.ko
+            - `hx5-initramfs-zxboot.bin`: Dec-27 ZWRT initramfs (with SPI-NAND support) wrapped with official `zte-onu-mkfw.py` header for `hx5_kernel0` (`mtd1`).
+          files: rescue-kmod/out/hx5-initramfs-zxboot.bin
